@@ -1,0 +1,64 @@
+{
+  "cls_prompts": [
+    [
+      "ER negative breast cancer",
+      "ER-",
+      "ER negative carcinoma",
+      "H&E of ER- breast cancer",
+      "histopathology showing ER-",
+      "pathology image of ER negative tumor"
+    ],
+    [
+      "ER positive breast cancer",
+      "ER+",
+      "ER positive carcinoma",
+      "H&E of ER+ breast cancer",
+      "histopathology showing ER+",
+      "pathology image of ER positive tumor"
+    ]
+  ],
+  "desc_cell": [
+    [
+      "ER- with enlarged pleomorphic nuclei occupying most of the cell",
+      "ER- showing coarse hyperchromatic chromatin in malignant tumor nuclei",
+      "ER- with prominent eosinophilic nucleoli easily visible at intermediate magnification",
+      "ER- showing scant cytoplasm surrounding enlarged atypical nuclei",
+      "ER- with frequent atypical mitotic figures among tumor cells",
+      "ER- showing discohesive malignant cells with reduced epithelial polarity",
+      "ER- with high nuclear to cytoplasmic ratio in invasive cells",
+      "ER- showing marked nuclear size variation between adjacent tumor cells"
+    ],
+    [
+      "ER+ with small uniform nuclei in cohesive tumor cells",
+      "ER+ showing finely dispersed chromatin within monomorphic malignant nuclei",
+      "ER+ with inconspicuous nucleoli in low grade tumor cells",
+      "ER+ showing moderate pale cytoplasm around relatively small nuclei",
+      "ER+ with rare mitotic figures in neoplastic epithelial cells",
+      "ER+ showing cohesive cells maintaining luminal epithelial orientation",
+      "ER+ with lower nuclear to cytoplasmic ratio than high grade tumors",
+      "ER+ showing minimal nuclear pleomorphism across neighboring tumor cells"
+    ]
+  ],
+  "desc_tissue": [
+    [
+      "ER- with solid sheets of tumor lacking glandular differentiation",
+      "ER- showing pushing tumor borders at the invasive front",
+      "ER- with central geographic necrosis within tumor nests",
+      "ER- showing dense stromal lymphocytic infiltration around invasive carcinoma",
+      "ER- with syncytial growth pattern across broad tumor nests",
+      "ER- showing scant desmoplastic stroma around invasive sheets",
+      "ER- with high architectural grade throughout the tumor",
+      "ER- showing delicate branching vessels between solid tumor nests"
+    ],
+    [
+      "ER+ with well formed tubules throughout the invasive carcinoma",
+      "ER+ showing angulated glands embedded in desmoplastic stroma",
+      "ER+ with cribriform glandular architecture in invasive carcinoma",
+      "ER+ showing low stromal lymphocyte density around tumor glands",
+      "ER+ with scant necrosis within the invasive component",
+      "ER+ showing irregular infiltrative borders formed by small glands",
+      "ER+ with low architectural grade across the tumor",
+      "ER+ showing collagenized stroma enveloping dispersed tubular structures"
+    ]
+  ]
+}

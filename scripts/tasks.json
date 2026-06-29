@@ -1,0 +1,57 @@
+{
+  "feat_dim_map": {
+    "conch_v1": 512,
+    "conch_v15": 768,
+    "virchow": 2560,
+    "virchow2": 2560,
+    "hoptimus1": 1536,
+    "uni_v2": 1536
+  },
+  "tasks": {
+    "BRCA_TYPE": {
+      "label_path": "data/TCGA-BRCA/tcga-brca_labels.csv",
+      "external_label_path": "data/CPTAC-BRCA/cptac-brca_labels.csv",
+      "label_dict": {
+        "IDC": 0,
+        "ILC": 1
+      },
+      "n_classes": 2,
+      "label_col": "label",
+      "train_base": "data/TCGA-BRCA/features/20x_512px_0px_overlap",
+      "test_base": "data/CPTAC-BRCA/features/20x_512px_0px_overlap",
+      "exp_code": "brca_type_pathsculpt",
+      "split_suffix": "BRCA_TYPE_fold10",
+      "external_split_dir": "site_splits/BRCA_TYPE_fold10",
+      "ignore": [
+        "MDLC",
+        "PD",
+        "ACBC",
+        "IMMC",
+        "BRCNOS",
+        "BRCA",
+        "SPC",
+        "MBC",
+        "MPT"
+      ]
+    },
+    "BRCA_ER": {
+      "label_path": "data/TCGA-BRCA/tcga-brca_er_labels.csv",
+      "external_label_path": "data/CPTAC-BRCA/cptac-brca_er_labels.csv",
+      "label_dict": {
+        "negative": 0,
+        "positive": 1
+      },
+      "n_classes": 2,
+      "label_col": "label",
+      "train_base": "data/TCGA-BRCA/features/20x_512px_0px_overlap",
+      "test_base": "data/CPTAC-BRCA/features/20x_512px_0px_overlap",
+      "exp_code": "brca_er_pathsculpt",
+      "split_suffix": "BRCA_ER_fold10",
+      "external_split_dir": "site_splits/BRCA_ER_fold10",
+      "ignore": [
+        "[Not Evaluated]",
+        "Indeterminate"
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+numpy
+pandas
+scipy
+scikit-learn
+h5py
+torch
+torchvision
+transformers
+tensorboard
+huggingface_hub

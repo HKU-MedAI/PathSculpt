@@ -1,0 +1,64 @@
+{
+  "cls_prompts": [
+    [
+      "Invasive Ductal Carcinoma",
+      "IDC",
+      "ductal breast carcinoma",
+      "invasive ductal breast cancer",
+      "H&E of IDC",
+      "histopathology showing IDC"
+    ],
+    [
+      "Invasive Lobular Carcinoma",
+      "ILC",
+      "lobular breast carcinoma",
+      "invasive lobular breast cancer",
+      "H&E of ILC",
+      "histopathology showing ILC"
+    ]
+  ],
+  "desc_cell": [
+    [
+      "IDC with enlarged pleomorphic nuclei showing marked size variation",
+      "IDC showing irregular angulated nuclear contours in malignant epithelial cells",
+      "IDC with coarse hyperchromatic chromatin in crowded tumor nuclei",
+      "IDC showing conspicuous nucleoli within enlarged atypical cells",
+      "IDC with moderate eosinophilic cytoplasm surrounding enlarged nuclei",
+      "IDC showing frequent mitotic figures among proliferating tumor cells",
+      "IDC with cohesive malignant cells forming compact epithelial clusters",
+      "IDC showing increased nuclear to cytoplasmic ratio in atypical cells"
+    ],
+    [
+      "ILC with small uniform nuclei showing mild atypia",
+      "ILC showing round to oval nuclei with smooth contours",
+      "ILC with finely dispersed chromatin in relatively monotonous tumor cells",
+      "ILC showing inconspicuous nucleoli in bland appearing malignant cells",
+      "ILC with scant pale cytoplasm around small hyperchromatic nuclei",
+      "ILC showing infrequent mitotic figures in low proliferative cells",
+      "ILC with discohesive tumor cells lacking strong intercellular adhesion",
+      "ILC showing high nuclear to cytoplasmic ratio in single infiltrating cells"
+    ]
+  ],
+  "desc_tissue": [
+    [
+      "IDC with irregular infiltrative nests and cords invading fibrous stroma",
+      "IDC showing variable gland and tubule formation within invasive tumor",
+      "IDC with prominent desmoplastic stroma surrounding invasive carcinoma nests",
+      "IDC showing patchy peritumoral lymphocytic infiltrates in adjacent stroma",
+      "IDC with focal comedo type necrosis in high grade areas",
+      "IDC showing angulated infiltrative tumor borders extending into adipose tissue",
+      "IDC with stromal vascular proliferation around invasive tumor clusters",
+      "IDC showing heterogeneous architecture with moderate to poor tubule formation"
+    ],
+    [
+      "ILC with single file infiltration of tumor cells through stroma",
+      "ILC showing little to no true gland formation",
+      "ILC with dense fibrous stroma separating linear tumor cell cords",
+      "ILC showing sparse inflammatory infiltrate around infiltrating tumor cells",
+      "ILC with necrosis typically absent in classic low grade areas",
+      "ILC showing diffuse infiltrative borders with subtle spread through tissue",
+      "ILC with preserved delicate vasculature between dispersed tumor cells",
+      "ILC showing low grade discohesive architecture with targetoid stromal invasion"
+    ]
+  ]
+}
