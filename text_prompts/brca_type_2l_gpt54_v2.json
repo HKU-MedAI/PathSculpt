@@ -1,22 +1,4 @@
 {
-  "cls_prompts": [
-    [
-      "Invasive Ductal Carcinoma",
-      "IDC",
-      "ductal breast carcinoma",
-      "invasive ductal breast cancer",
-      "H&E of IDC",
-      "histopathology showing IDC"
-    ],
-    [
-      "Invasive Lobular Carcinoma",
-      "ILC",
-      "lobular breast carcinoma",
-      "invasive lobular breast cancer",
-      "H&E of ILC",
-      "histopathology showing ILC"
-    ]
-  ],
   "desc_cell": [
     [
       "IDC with enlarged pleomorphic nuclei showing marked size variation",

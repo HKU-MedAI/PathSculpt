@@ -1,10 +1,18 @@
-numpy
-pandas
-scipy
-scikit-learn
-h5py
-torch
-torchvision
-transformers
+# Tested with Python 3.11 and the versions below (CUDA 12.4 build of PyTorch).
+torch==2.6.0
+torchvision==0.21.0
+transformers==4.51.3
+huggingface_hub==0.31.1
+timm==1.0.15
+einops==0.8.1
+numpy==2.1.2
+pandas==2.2.3
+scipy==1.15.3
+scikit-learn==1.6.1
+h5py==3.13.0
 tensorboard
-huggingface_hub
+# required by the PRISM remote code (BioGPT tokenizer, config)
+sacremoses==0.1.1
+environs
+# CONCH (text encoder for the knowledge anchors)
+conch @ git+https://github.com/Mahmoodlab/CONCH.git

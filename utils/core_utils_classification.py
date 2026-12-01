@@ -130,8 +130,10 @@ def train(datasets, test_dataset, cur, args):
 
     ckpt_path = os.path.join(args.results_dir, f"s_{cur}_checkpoint.pt")
     if args.early_stopping and os.path.exists(ckpt_path):
+        # evaluate the best (lowest validation loss) checkpoint; keep it only with --save_ckpt
         model.load_state_dict(torch.load(ckpt_path, map_location=device()))
-        os.remove(ckpt_path)
+        if not args.save_ckpt:
+            os.remove(ckpt_path)
     elif args.save_ckpt:
         torch.save(model.state_dict(), ckpt_path)
 
@@ -163,11 +165,17 @@ def build_model(args):
         "n_ctx": args.len_learnable_prompt,
         "tome": args.tome,
         "tome_ratio": args.tome_ratio,
+        "candidate_num": args.candidate_num,
+        "sim_weights": tuple(args.sim_weights),
+        "lda_weights": tuple(args.lda_weights),
+        "wavg_w_lda": args.wavg_w_lda,
         "conch_model_name": args.conch_model_name,
         "conch_checkpoint": args.conch_checkpoint,
     }
     if args.encoder_name is not None:
         model_dict["encoder_name"] = args.encoder_name
+    if args.encoder_revision is not None:
+        model_dict["encoder_revision"] = args.encoder_revision
 
     if args.model_type == "pathsculpt_titan":
         return PATHSCULPT_TITAN(**model_dict)

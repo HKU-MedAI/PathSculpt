@@ -1,22 +1,4 @@
 {
-  "cls_prompts": [
-    [
-      "ER negative breast cancer",
-      "ER-",
-      "ER negative carcinoma",
-      "H&E of ER- breast cancer",
-      "histopathology showing ER-",
-      "pathology image of ER negative tumor"
-    ],
-    [
-      "ER positive breast cancer",
-      "ER+",
-      "ER positive carcinoma",
-      "H&E of ER+ breast cancer",
-      "histopathology showing ER+",
-      "pathology image of ER positive tumor"
-    ]
-  ],
   "desc_cell": [
     [
       "ER- with enlarged pleomorphic nuclei occupying most of the cell",

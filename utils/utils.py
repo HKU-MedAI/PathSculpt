@@ -160,6 +160,7 @@ def get_eval_metrics(
     roc_kwargs: Dict[str, Any] = {},
 ) -> Dict[str, Any]:
     unique_classes = unique_classes if unique_classes is not None else np.unique(targets_all)
+    n_model_classes = np.asarray(probs_all).shape[1] if probs_all is not None else len(unique_classes)
     cls_rep = classification_report(
         targets_all,
         preds_all,
@@ -170,7 +171,13 @@ def get_eval_metrics(
 
     eval_metrics = {
         f"{prefix}/bacc": balanced_accuracy_score(targets_all, preds_all) if len(targets_all) > 1 else 0,
-        f"{prefix}/kappa": cohen_kappa_score(targets_all, preds_all, weights="quadratic"),
+        # quadratic-weighted for binary tasks (identical to unweighted there); unweighted for
+        # K > 2, where the classes are nominal and a distance between them is not meaningful
+        f"{prefix}/kappa": cohen_kappa_score(
+            targets_all,
+            preds_all,
+            weights="quadratic" if n_model_classes <= 2 else None,
+        ),
         f"{prefix}/weighted_f1": cls_rep["weighted avg"]["f1-score"],
     }
 

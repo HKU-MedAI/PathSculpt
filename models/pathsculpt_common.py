@@ -1,18 +1,20 @@
 import hashlib
 import json
-from typing import Dict, Iterable, Optional, Sequence, Tuple
+import os
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from conch.open_clip_custom import create_model_from_pretrained, get_tokenizer, tokenize
-from transformers import AutoConfig, AutoModel
+from transformers import AutoModel
 
 from models.conch_custom import PromptLearner, TextEncoder
 
 
 _CONCH_CACHE: Dict[Tuple[str, Optional[str], str], nn.Module] = {}
+LEVELS = ("cell", "tissue")
 
 
 def default_device():
@@ -39,26 +41,24 @@ def load_conch_model(model_name="conch_ViT-B-16", checkpoint_path=None, device=N
     return _CONCH_CACHE[key]
 
 
-def load_slide_encoder(model_name, config_updates=None):
-    if config_updates:
-        try:
-            config = AutoConfig.from_pretrained(model_name, trust_remote_code=True)
-            config_dict = config.to_dict()
-            for section_name, updates in config_updates.items():
-                section = config_dict.setdefault(section_name, {})
-                if isinstance(section, dict):
-                    section.update(updates)
-            config = config.__class__.from_dict(config_dict)
-            return AutoModel.from_pretrained(model_name, config=config, trust_remote_code=True)
-        except Exception as exc:
-            print(f"[PathSculpt] Could not apply encoder config updates ({exc}); loading default config.")
-    return AutoModel.from_pretrained(model_name, trust_remote_code=True)
+def load_slide_encoder(model_name, revision=None):
+    """Load a frozen slide encoder from the Hugging Face Hub or a local directory."""
+    kwargs = {"trust_remote_code": True}
+    if revision and not os.path.isdir(model_name):
+        kwargs["revision"] = revision
+    return AutoModel.from_pretrained(model_name, **kwargs)
+
+
+# --------------------------------------------------------------------------- AdaSP loss
 
 
 class AdaSPLoss:
     """
-    Adaptive similarity-preserving loss used to keep learned prompt anchors separated.
-    The implementation follows the original PathSculpt experimental code.
+    Adaptive sparse pairwise (AdaSP) loss on the learnable-prompt anchors.
+
+    Works for any number of classes and for classes with different numbers of
+    descriptions. With equally many descriptions per class it is numerically the
+    same as the block (Kronecker) formulation of the original AdaSP implementation.
     """
 
     def __init__(self, device, temp=0.04, loss_type="adasp"):
@@ -67,93 +67,118 @@ class AdaSPLoss:
         self.loss_type = loss_type
 
     def __call__(self, feats, targets):
-        targets = torch.as_tensor(targets, device=self.device)
+        targets = torch.as_tensor(targets, device=feats.device)
         feat_q = F.normalize(feats, dim=1)
-
-        bs_size = feat_q.size(0)
-        n_id = len(torch.unique(targets))
-        n_ins = bs_size // n_id
         scale = 1.0 / self.temp
 
-        sim_qq = torch.matmul(feat_q, feat_q.T)
-        sf_sim_qq = sim_qq * scale
+        # As in the original AdaSP implementation, everything after the similarity matrix is
+        # computed in float64 (the original block masks were float64 numpy arrays).
+        classes = torch.unique(targets)
+        member = (targets[:, None] == classes[None, :]).to(torch.float64)  # [N, K]
+        n_id = classes.numel()
 
-        eye = np.eye(n_id)
-        ones_col = np.ones((n_ins, 1))
-        ones_row = np.ones((1, n_ins))
+        sf_sim_qq = torch.matmul(feat_q, feat_q.T) * scale
+        same = member @ member.T  # 1 within a class, 0 across classes
+        sim_exp = torch.exp(sf_sim_qq.to(torch.float64) * (1.0 - 2.0 * same))  # exp(-s) within, exp(s) across
 
-        right_factor = torch.from_numpy(np.kron(eye, ones_col)).to(self.device, dtype=feat_q.dtype)
-        pos_mask = torch.from_numpy(np.kron(eye, ones_col)).to(self.device, dtype=feat_q.dtype)
-        left_factor = torch.from_numpy(np.kron(eye, ones_row)).to(self.device, dtype=feat_q.dtype)
+        eye_k = torch.eye(n_id, device=feat_q.device, dtype=torch.float64)
 
-        mask_hh = torch.from_numpy(np.kron(eye, -1.0 * np.ones((n_ins, n_ins)))).to(self.device, dtype=feat_q.dtype)
-        mask_hh[mask_hh == 0] = 1.0
-
-        id_sim_hh = torch.exp(sf_sim_qq.mul(mask_hh))
-        id_sim_hh = left_factor.mm(id_sim_hh.mm(right_factor))
-
-        pos_mask_id = torch.eye(n_id, device=self.device, dtype=feat_q.dtype)
-        pos_sim_hh = id_sim_hh.mul(pos_mask_id)
-        pos_sim_hh[pos_sim_hh == 0] = 1.0
-        pos_sim_hh = 1.0 / pos_sim_hh
-        id_sim_hh = id_sim_hh.mul(1 - pos_mask_id) + pos_sim_hh.mul(pos_mask_id)
+        # class-to-class sums; the diagonal becomes the hardest-positive term 1 / sum_{m,n} exp(-s_mn)
+        id_sim_hh = member.T @ sim_exp @ member
+        pos_hh = torch.where(eye_k > 0, id_sim_hh, torch.ones_like(id_sim_hh))
+        id_sim_hh = id_sim_hh * (1 - eye_k) + (1.0 / pos_hh) * eye_k
         id_sim_hh_l1 = F.normalize(id_sim_hh, p=1, dim=1)
 
-        mask_he = torch.from_numpy(np.kron(eye, -1.0 * np.ones((n_ins, n_ins)))).to(self.device, dtype=feat_q.dtype)
-        mask_he[mask_he == 0] = 1.0
-
-        id_sim_he = torch.exp(sf_sim_qq.mul(mask_he))
-        id_sim_he = id_sim_he.mm(right_factor)
-
-        pos_sim_he = id_sim_he.mul(pos_mask)
-        pos_sim_he[pos_sim_he == 0] = 1.0
-        pos_sim_he = 1.0 / pos_sim_he
-        id_sim_he = id_sim_he.mul(1 - pos_mask) + pos_sim_he.mul(pos_mask)
-        id_sim_he = left_factor.mm(id_sim_he)
+        # instance-to-class sums; positives become sum_m 1 / sum_n exp(-s_mn) (least-hard positive)
+        id_sim_he = sim_exp @ member  # [N, K]
+        pos_he = torch.where(member > 0, id_sim_he, torch.ones_like(id_sim_he))
+        id_sim_he = id_sim_he * (1 - member) + (1.0 / pos_he) * member
+        id_sim_he = member.T @ id_sim_he  # [K, K]
         id_sim_he_l1 = F.normalize(id_sim_he, p=1, dim=1)
 
         l_sim = torch.log(torch.diag(id_sim_hh))
         s_sim = torch.log(torch.diag(id_sim_he))
 
-        weight_sim_hh = torch.log(torch.diag(id_sim_hh)).detach() / scale
-        weight_sim_he = torch.log(torch.diag(id_sim_he)).detach() / scale
+        weight_sim_hh = l_sim.detach() / scale
+        weight_sim_he = s_sim.detach() / scale
         wt_l = 2 * weight_sim_he.mul(weight_sim_hh) / (weight_sim_hh + weight_sim_he)
-        wt_l[weight_sim_hh < 0] = 0
+        wt_l = torch.where(weight_sim_hh < 0, torch.zeros_like(wt_l), wt_l)
         both_sim = l_sim.mul(wt_l) + s_sim.mul(1 - wt_l)
 
         adaptive_pos = torch.diag(torch.exp(both_sim))
-        adaptive_sim_mat = adaptive_pos.mul(pos_mask_id) + id_sim_he.mul(1 - pos_mask_id)
+        adaptive_sim_mat = adaptive_pos.mul(eye_k) + id_sim_he.mul(1 - eye_k)
         adaptive_sim_mat_l1 = F.normalize(adaptive_sim_mat, p=1, dim=1)
 
-        loss_hh = -1 * torch.log(torch.diag(id_sim_hh_l1)).mean()
-        loss_he = -1 * torch.log(torch.diag(id_sim_he_l1)).mean()
-        loss_adaptive = -1 * torch.log(torch.diag(adaptive_sim_mat_l1)).mean()
-
         if self.loss_type == "sp-h":
-            return loss_hh.mean()
+            return -torch.log(torch.diag(id_sim_hh_l1)).mean()
         if self.loss_type == "sp-lh":
-            return loss_he.mean()
-        return loss_adaptive
+            return -torch.log(torch.diag(id_sim_he_l1)).mean()
+        return -torch.log(torch.diag(adaptive_sim_mat_l1)).mean()
+
+
+# --------------------------------------------------------------------------- KIS scores
+
+
+def class_means(anchors, sizes):
+    if anchors.shape[0] != sum(sizes):
+        raise ValueError(f"{anchors.shape[0]} anchors but class sizes {list(sizes)}")
+    return torch.stack([group.mean(dim=0) for group in torch.split(anchors, list(sizes), dim=0)])
+
+
+def task_relevance(patch_features, anchors, sizes):
+    """TRS: similarity of each (L2-normalised) patch feature to the mean class anchor, z-scored."""
+    mean_anchor = F.normalize(class_means(anchors, sizes).mean(dim=0, keepdim=True), dim=-1)
+    return normalize_scores((patch_features @ mean_anchor.T).squeeze(-1))
+
+
+def task_discriminability(patch_features, anchors, sizes, label_pairs=None):
+    """
+    TDS = ||M_R p|| / ||M_R||_F, z-scored.
+
+    Single-label tasks with K classes: the rows of M_R are the centred class anchors
+    mu_k - mean_j mu_j. For K = 2 this equals |p . dF| / ||dF||, the projection onto the
+    difference anchor.
+
+    Multi-label tasks: ``label_pairs`` lists (negative group, positive group) indices,
+    one pair per binary label; the rows of M_R are the unit difference anchors of the
+    labels, so the score is the root mean square of the per-label binary scores.
+    """
+    mu = class_means(anchors, sizes)
+    if label_pairs is None:
+        m = mu - mu.mean(dim=0, keepdim=True)
+    else:
+        m = torch.stack([F.normalize(mu[pos] - mu[neg], dim=0) for neg, pos in label_pairs])
+    score = (patch_features @ m.T).norm(dim=1) / (m.norm() + 1e-12)
+    return normalize_scores(score)
+
+
+# --------------------------------------------------------------------------- model
 
 
 class PathSculptBase(nn.Module):
-    sim_mix: Sequence[float] = (0.4, 0.3, 0.3)
-    lda_mix_weight: float = 0.0
+    """
+    Shared PathSculpt logic: knowledge anchors with learnable prompts (AdaSP),
+    knowledge-anchored importance sampling (KIS) on up to ``candidate_num`` evenly
+    spaced candidates, and differentiable Gumbel top-k selection. Subclasses provide
+    the frozen slide encoder (``encode_slide``) and attach KTM to it.
+    """
 
     def __init__(
         self,
         input_dim,
         n_classes,
         classifier_dim,
-        ds_num=None,
+        ds_num=256,
         is_temp=1.0,
         concepts_path=None,
-        n_ctx=0,
-        n_flp=0,
-        num_patch_prompt=0,
+        n_ctx=4,
         conch_model_name="conch_ViT-B-16",
         conch_checkpoint=None,
         gumbel_tau=1.0,
+        candidate_num=2048,
+        sim_weights=(0.5, 0.5),
+        lda_weights=(0.5, 0.5),
+        wavg_w_lda=0.2,
         **kwargs,
     ):
         super().__init__()
@@ -162,41 +187,50 @@ class PathSculptBase(nn.Module):
         self.is_temp = is_temp
         self.n_ctx = n_ctx
         self.gumbel_tau = gumbel_tau
+        self.candidate_num = candidate_num
         self.concepts_path = concepts_path
+        self.sim_weights = tuple(float(w) for w in sim_weights)
+        self.lda_weights = tuple(float(w) for w in lda_weights)
+        self.wavg_w_lda = float(wavg_w_lda)
+        if len(self.sim_weights) != len(LEVELS) or len(self.lda_weights) != len(LEVELS):
+            raise ValueError("sim_weights and lda_weights need one value per level (cell, tissue).")
 
         self.classifier = nn.Linear(classifier_dim, n_classes)
-        self.classifier.weight.data.normal_(mean=0.0, std=0.01)
-        self.classifier.bias.data.zero_()
 
         device = default_device()
         conch_model = load_conch_model(conch_model_name, conch_checkpoint, device=device)
-        self._init_concepts(concepts_path, conch_model, n_ctx, n_flp, num_patch_prompt, device)
+        self._init_concepts(concepts_path, conch_model, n_ctx, device)
         self.adasp_loss = AdaSPLoss(device=device, temp=0.04, loss_type="adasp")
 
-    def _init_concepts(self, concepts_path, conch_model, n_ctx, n_flp, num_patch_prompt, device):
+    def _init_concepts(self, concepts_path, conch_model, n_ctx, device):
         if concepts_path is None:
             raise ValueError("--concepts_path is required for PathSculpt.")
 
         with open(concepts_path, "r") as f:
             concepts = json.load(f)
 
-        self.cls_prompts = concepts["cls_prompts"]
         self.desc_cell = concepts["desc_cell"]
         self.desc_tissue = concepts["desc_tissue"]
-        all_prompts = self.cls_prompts + self.desc_cell + self.desc_tissue
+        self.group_sizes = {
+            "cell": [len(g) for g in self.desc_cell],
+            "tissue": [len(g) for g in self.desc_tissue],
+        }
+        n_groups = {len(v) for v in self.group_sizes.values()}
+        if len(n_groups) != 1 or min(n_groups) < 2:
+            raise ValueError(f"Each level needs the same number (>= 2) of class groups, got {self.group_sizes}")
 
-        self.anchor_cls = self._encode_prompt_groups(conch_model, self.cls_prompts, device)
+        # Optional multi-label tasks: [[neg_group, pos_group], ...], one pair per binary label.
+        self.label_pairs = concepts.get("label_pairs")
+        if self.label_pairs is not None:
+            self.label_pairs = [tuple(int(i) for i in pair) for pair in self.label_pairs]
+
+        all_prompts = self.desc_cell + self.desc_tissue
         self.anchor_cell = self._encode_prompt_groups(conch_model, self.desc_cell, device)
         self.anchor_tissue = self._encode_prompt_groups(conch_model, self.desc_tissue, device)
 
         if n_ctx > 0:
             conch_text = conch_model.text
-            self.prompt_learner = nn.ModuleList(
-                [
-                    PromptLearner(prompt, conch_text, n_ctx, n_flp, num_patch_prompt, is_shared=False)
-                    for prompt in all_prompts
-                ]
-            )
+            self.prompt_learner = nn.ModuleList([PromptLearner(prompt, conch_text, n_ctx) for prompt in all_prompts])
             self.tokenized_prompts = [learner.tokenized_prompts for learner in self.prompt_learner]
             self.text_encoder = TextEncoder(conch_text)
             for param in self.text_encoder.parameters():
@@ -212,7 +246,8 @@ class PathSculptBase(nn.Module):
                 anchors.append(conch_model.encode_text(tokenized).detach())
         return torch.cat(anchors, dim=0)
 
-    def _prompt_labels(self, prompt_groups, device):
+    @staticmethod
+    def _prompt_labels(prompt_groups, device):
         labels = []
         for idx, prompts in enumerate(prompt_groups):
             labels.extend([idx] * len(prompts))
@@ -225,55 +260,58 @@ class PathSculptBase(nn.Module):
         patch_prompts = [learner() for learner in self.prompt_learner]
         sizes = [prompt.shape[0] for prompt in patch_prompts]
         all_prompts_batch = torch.cat(patch_prompts, dim=0)
-        all_tokenized_batch = torch.cat(self.tokenized_prompts, dim=0)
+        all_tokenized_batch = torch.cat(self.tokenized_prompts, dim=0).to(all_prompts_batch.device)
         all_anchors_flat = self.text_encoder(all_prompts_batch, all_tokenized_batch)
         anchor_groups = list(torch.split(all_anchors_flat, sizes, dim=0))
 
-        cls_groups = anchor_groups[: len(self.cls_prompts)]
-        cell_start = len(self.cls_prompts)
-        cell_groups = anchor_groups[cell_start : cell_start + len(self.desc_cell)]
-        tissue_groups = anchor_groups[cell_start + len(self.desc_cell) :]
+        n_cell = len(self.desc_cell)
+        cell_groups = anchor_groups[:n_cell]
+        tissue_groups = anchor_groups[n_cell:]
 
         device = all_anchors_flat.device
-        prompt_loss_cls = self.adasp_loss(torch.cat(cls_groups, dim=0), self._prompt_labels(self.cls_prompts, device))
         prompt_loss_cell = self.adasp_loss(torch.cat(cell_groups, dim=0), self._prompt_labels(self.desc_cell, device))
         prompt_loss_tissue = self.adasp_loss(
-            torch.cat(tissue_groups, dim=0),
-            self._prompt_labels(self.desc_tissue, device),
+            torch.cat(tissue_groups, dim=0), self._prompt_labels(self.desc_tissue, device)
         )
-        results_dict["prompt_loss"] = (prompt_loss_cls + prompt_loss_cell + prompt_loss_tissue) / 3
+        results_dict["prompt_loss"] = (prompt_loss_cell + prompt_loss_tissue) / 2
 
-        self.anchor_cls = torch.cat(cls_groups, dim=0)
         self.anchor_cell = torch.cat(cell_groups, dim=0)
         self.anchor_tissue = torch.cat(tissue_groups, dim=0)
 
+    def _level_anchors(self):
+        return {"cell": self.anchor_cell, "tissue": self.anchor_tissue}
+
     def compute_importance_weights(self, patch_features):
+        """S^I = (1 - wavg_w_lda) * TRS + wavg_w_lda * TDS, each mixed over the cell and tissue levels and z-scored."""
         patch_features = F.normalize(patch_features, dim=-1)
-        sim_cls = normalize_scores((patch_features @ F.normalize(self.anchor_cls.mean(dim=0, keepdim=True), dim=-1).T).squeeze())
-        sim_cell = normalize_scores((patch_features @ F.normalize(self.anchor_cell.mean(dim=0, keepdim=True), dim=-1).T).squeeze())
-        sim_tissue = normalize_scores(
-            (patch_features @ F.normalize(self.anchor_tissue.mean(dim=0, keepdim=True), dim=-1).T).squeeze()
-        )
-        sim_weights = normalize_scores(
-            self.sim_mix[0] * sim_cls + self.sim_mix[1] * sim_cell + self.sim_mix[2] * sim_tissue
-        )
+        # anchors are plain tensors (not buffers), so follow the input device explicitly
+        anchors = {k: v.to(patch_features.device) for k, v in self._level_anchors().items()}
+        zeros = torch.zeros(patch_features.shape[0], device=patch_features.device, dtype=patch_features.dtype)
 
-        if self.lda_mix_weight <= 0:
-            return normalize_scores(sim_weights)
+        trs = zeros
+        for level, w in zip(LEVELS, self.sim_weights):
+            if w != 0:
+                trs = trs + w * task_relevance(patch_features, anchors[level], self.group_sizes[level])
+        trs = normalize_scores(trs)
 
-        lda_cls = normalize_scores(self.compute_lda_weights(patch_features, self.anchor_cls))
-        return normalize_scores(sim_weights + self.lda_mix_weight * lda_cls)
+        if self.wavg_w_lda == 0:
+            return normalize_scores(trs)
 
-    @staticmethod
-    def compute_lda_weights(patch_features, anchor_features):
-        class_index = int(anchor_features.shape[0]) // 2
-        group_a, group_b = anchor_features[:class_index], anchor_features[class_index:]
-        axis = F.normalize(group_a.mean(dim=0) - group_b.mean(dim=0), dim=0)
-        proj = patch_features @ axis
-        weights = torch.abs(proj / (proj.std() + 1e-6))
-        return normalize_scores(weights)
+        tds = zeros
+        for level, w in zip(LEVELS, self.lda_weights):
+            if w != 0:
+                tds = tds + w * normalize_scores(
+                    task_discriminability(patch_features, anchors[level], self.group_sizes[level], self.label_pairs)
+                )
+        tds = normalize_scores(tds)
+        return normalize_scores((1.0 - self.wavg_w_lda) * trs + self.wavg_w_lda * tds)
 
     def gumbel_softmax_topk(self, logits, k, tau=1.0, slide_id=None):
+        """
+        Gumbel top-k: a sample of k patches without replacement from softmax(logits),
+        with a straight-through soft k-hot mask for the backward pass. At evaluation the
+        Gumbel noise is seeded from the slide id, so every slide gets a fixed sample.
+        """
         if self.training:
             u = torch.rand_like(logits).clamp(min=1e-10, max=1.0 - 1e-10)
         else:
@@ -332,11 +370,12 @@ class PathSculptBase(nn.Module):
         return np.int64(np.asarray(patch_size_lv0).squeeze())
 
     def _prepare_tokens(self, x1, x2, coords):
-        if x1.shape[0] > 2048:
-            ds_idx = np.linspace(0, x1.shape[0] - 1, 2048, dtype=np.int32)
-        else:
-            ds_idx = np.arange(x1.shape[0], dtype=np.int32)
-        return x1[ds_idx], x2[ds_idx], coords[ds_idx]
+        """Candidate step: keep at most ``candidate_num`` patches at evenly spaced positions (0 = keep all)."""
+        n = x1.shape[0]
+        if self.candidate_num and n > self.candidate_num:
+            ds_idx = np.linspace(0, n - 1, self.candidate_num, dtype=np.int32)
+            return x1[ds_idx], x2[ds_idx], coords[ds_idx]
+        return x1, x2, coords
 
     def forward(
         self,
@@ -350,7 +389,7 @@ class PathSculptBase(nn.Module):
         **kwargs,
     ):
         if x2 is None:
-            raise ValueError("x2 must be provided for PathSculpt importance scoring.")
+            raise ValueError("x2 (VLM patch features) must be provided for PathSculpt importance scoring.")
         if coords is None:
             raise ValueError("coords must be provided for slide encoding.")
         if results_dict is None:

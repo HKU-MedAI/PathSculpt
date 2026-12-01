@@ -134,14 +134,23 @@ class Generic_WSI_Classification_Dataset(Dataset):
             self.patient_data[label_col] = np.array(patient_labels)
 
     @staticmethod
+    def _label_key(value):
+        """Label value as a lookup key: 0, 0.0 and "0" all map to "0"."""
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        return str(value)
+
+    @staticmethod
     def df_prep(data, label_dict, ignore, label_col):
         if label_col != "label":
             data["label"] = data[label_col].copy()
 
+        # label_dict keys may be strings (from JSON) or ints; match them as strings
+        lookup = {Generic_WSI_Classification_Dataset._label_key(k): v for k, v in label_dict.items()}
         data = data[~data["label"].isin(ignore)].reset_index(drop=True)
         for i in data.index:
-            key = str(data.loc[i, "label"])
-            data.at[i, "label"] = label_dict[key]
+            key = Generic_WSI_Classification_Dataset._label_key(data.loc[i, "label"])
+            data.at[i, "label"] = lookup[key]
         return data
 
     @staticmethod
@@ -149,10 +158,11 @@ class Generic_WSI_Classification_Dataset(Dataset):
         for i, col in enumerate(label_col):
             data[col] = data[col].copy()
             data = data[~data[col].isin(ignore)].reset_index(drop=True)
+            lookup = {Generic_WSI_Classification_Dataset._label_key(k): v for k, v in label_dict[i].items()}
             for j in data.index:
-                key = str(data.loc[j, col])
+                key = Generic_WSI_Classification_Dataset._label_key(data.loc[j, col])
                 if key != "Unknown":
-                    data.at[j, col] = label_dict[i][key]
+                    data.at[j, col] = lookup[key]
         return data
 
     @staticmethod

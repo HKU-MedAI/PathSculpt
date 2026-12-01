@@ -19,19 +19,22 @@ build_concepts_path "$CONCEPT_LLM"
 MODEL_TYPE="pathsculpt_titan"
 LR="${CUSTOM_LR:-2e-4}"
 MAX_EPOCHS="${CUSTOM_EPOCHS:-10}"
-DS_NUM="${DS_NUM:-256}"
-IS_TEMP="${IS_TEMP:-1.0}"
-TEXT_CTX="${TEXT_CTX:-2}"
-W_PROMPT="${W_PROMPT:-1.0}"
-TOME="${TOME:-0}"
-TOME_RATIO="${TOME_RATIO:-0.2}"
+CANDIDATE_NUM="${CANDIDATE_NUM:-2048}"     # evenly spaced candidates scored by KIS (0 = all patches)
+DS_NUM="${DS_NUM:-256}"                    # patches selected by KIS
+IS_TEMP="${IS_TEMP:-1.0}"                  # sampling temperature
+SIM_W="${SIM_W:-0.5 0.5}"                  # TRS level weights (cell tissue)
+LDA_W="${LDA_W:-0.5 0.5}"                  # TDS level weights (cell tissue)
+WAVG_W_LDA="${WAVG_W_LDA:-0.2}"            # weight of TDS, i.e. 1 - alpha
+TEXT_CTX="${TEXT_CTX:-4}"                  # learnable prompt tokens
+W_PROMPT="${W_PROMPT:-1.0}"                # AdaSP loss weight
+TOME="${TOME:-1}"                          # knowledge-guided token merging
+TOME_RATIO="${TOME_RATIO:-0.2}"            # merge ratio r_m
 
 PROMPT_TAG="${PROMPT_VERSION:+${PROMPT_VERSION#_}_}"
-if [[ "$TOME" == "1" ]]; then
-    TEST_NAME="${MODEL_TYPE}_${CONCEPT_LLM}_${PROMPT_TAG}lr${LR}_ds${DS_NUM}_temp${IS_TEMP}_ctx${TEXT_CTX}_wp${W_PROMPT}_tome${TOME_RATIO}"
-else
-    TEST_NAME="${MODEL_TYPE}_${CONCEPT_LLM}_${PROMPT_TAG}lr${LR}_ds${DS_NUM}_temp${IS_TEMP}_ctx${TEXT_CTX}_wp${W_PROMPT}_notome"
-fi
+wtag() { local -a w=($1); local IFS=-; echo "${w[*]}"; }
+WEIGHT_TAG="sim$(wtag "$SIM_W")_lda$(wtag "$LDA_W")_a${WAVG_W_LDA}"
+if [[ "$TOME" == "1" ]]; then TOME_TAG="tome${TOME_RATIO}"; else TOME_TAG="notome"; fi
+TEST_NAME="${MODEL_TYPE}_${CONCEPT_LLM}_${PROMPT_TAG}${WEIGHT_TAG}_lr${LR}_cand${CANDIDATE_NUM}_ds${DS_NUM}_temp${IS_TEMP}_ctx${TEXT_CTX}_wp${W_PROMPT}_${TOME_TAG}"
 
 print_config
 echo "Model Configuration"
@@ -41,8 +44,11 @@ echo "  Primary Feature:  $PRIMARY_FEATURE"
 echo "  Secondary Feature:$SECONDARY_FEATURE"
 echo "  Learning Rate:    $LR"
 echo "  Max Epochs:       $MAX_EPOCHS"
+echo "  Candidates:       $CANDIDATE_NUM"
 echo "  DS Num:           $DS_NUM"
 echo "  Temperature:      $IS_TEMP"
+echo "  TRS weights:      $SIM_W"
+echo "  TDS weights:      $LDA_W  (wavg_w_lda: $WAVG_W_LDA)"
 echo "  Text CTX:         $TEXT_CTX"
 echo "  W_PROMPT:         $W_PROMPT"
 echo "  ToMe:             $TOME  (ratio: $TOME_RATIO)"
@@ -53,6 +59,17 @@ echo "========================================"
 EXTRA_ARGS=()
 if [[ "$TOME" == "1" ]]; then
     EXTRA_ARGS+=(--tome --tome_ratio "$TOME_RATIO")
+else
+    EXTRA_ARGS+=(--no-tome)
+fi
+if [[ -n "${ENCODER_REVISION:-}" ]]; then
+    EXTRA_ARGS+=(--encoder_revision "$ENCODER_REVISION")
+fi
+if [[ -n "${K_START:-}" ]]; then
+    EXTRA_ARGS+=(--k_start "$K_START")
+fi
+if [[ -n "${K_END:-}" ]]; then
+    EXTRA_ARGS+=(--k_end "$K_END")
 fi
 if [[ -n "${ENCODER_NAME:-}" ]]; then
     EXTRA_ARGS+=(--encoder_name "$ENCODER_NAME")
@@ -87,7 +104,11 @@ python train.py \
     --test_name "$TEST_NAME" \
     --split_suffix_all "$SPLIT_SUFFIX" \
     --max_epochs "$MAX_EPOCHS" \
+    --candidate_num "$CANDIDATE_NUM" \
     --ds_num "$DS_NUM" \
+    --sim_weights $SIM_W \
+    --lda_weights $LDA_W \
+    --wavg_w_lda "$WAVG_W_LDA" \
     --is_temp "$IS_TEMP" \
     --w_prompt "$W_PROMPT" \
     --len_learnable_prompt "$TEXT_CTX" \

@@ -71,7 +71,7 @@ def parse_args():
     parser.add_argument("--log_data", action="store_true", default=False)
     parser.add_argument("--testing", action="store_true", default=False)
     parser.add_argument("--early_stopping", action="store_true", default=False)
-    parser.add_argument("--opt", type=str, choices=["adamw", "adam", "sgd"], default="adamw")
+    parser.add_argument("--opt", type=str, choices=["adamw", "adam", "sgd"], default="adam")
     parser.add_argument("--drop_out", action="store_true", default=False)
     parser.add_argument("--bag_loss", type=str, choices=["ce"], default="ce")
     parser.add_argument("--model_type", type=str, choices=["pathsculpt_titan", "pathsculpt_prism"], required=True)
@@ -84,15 +84,53 @@ def parse_args():
     parser.add_argument("--save_features", action="store_true", default=False)
     parser.add_argument("--overwrite", action="store_true", default=False)
     parser.add_argument("--encoder_name", type=str, default=None, help="Optional Hugging Face model id or local path.")
+    parser.add_argument(
+        "--encoder_revision",
+        type=str,
+        default=None,
+        help="Hugging Face revision of the slide encoder (default: the revision KTM was validated on).",
+    )
     parser.add_argument("--conch_model_name", type=str, default="conch_ViT-B-16")
     parser.add_argument("--conch_checkpoint", type=str, default=None, help="Optional local CONCH checkpoint path.")
     parser.add_argument("--concepts_path", type=str, required=True)
-    parser.add_argument("--len_learnable_prompt", type=int, default=0)
-    parser.add_argument("--w_prompt", type=float, default=1.0)
-    parser.add_argument("--ds_num", type=int, default=512)
-    parser.add_argument("--is_temp", type=float, default=1.0)
-    parser.add_argument("--tome", action="store_true", default=False)
-    parser.add_argument("--tome_ratio", type=float, default=0.2)
+    parser.add_argument("--len_learnable_prompt", type=int, default=4, help="Learnable prompt tokens per description.")
+    parser.add_argument("--w_prompt", type=float, default=1.0, help="Weight of the AdaSP prompt loss.")
+
+    # Knowledge-anchored importance sampling (KIS)
+    parser.add_argument(
+        "--candidate_num",
+        type=int,
+        default=2048,
+        help="Evenly spaced candidate patches scored by KIS (0 = score every patch).",
+    )
+    parser.add_argument("--ds_num", type=int, default=256, help="Patches selected by KIS for the slide encoder.")
+    parser.add_argument("--is_temp", type=float, default=1.0, help="Sampling temperature: softmax(S^I / is_temp).")
+    parser.add_argument(
+        "--sim_weights",
+        type=float,
+        nargs=2,
+        default=[0.5, 0.5],
+        metavar=("CELL", "TISSUE"),
+        help="Cell- and tissue-level weights of the task-relevance score (TRS).",
+    )
+    parser.add_argument(
+        "--lda_weights",
+        type=float,
+        nargs=2,
+        default=[0.5, 0.5],
+        metavar=("CELL", "TISSUE"),
+        help="Cell- and tissue-level weights of the task-discriminability score (TDS).",
+    )
+    parser.add_argument(
+        "--wavg_w_lda",
+        type=float,
+        default=0.2,
+        help="Weight of TDS in S^I, i.e. 1 - alpha (default alpha = 0.8).",
+    )
+
+    # Knowledge-guided token merging (KTM)
+    parser.add_argument("--tome", action=argparse.BooleanOptionalAction, default=True, help="Enable KTM.")
+    parser.add_argument("--tome_ratio", type=float, default=0.2, help="Token merge ratio r_m per layer.")
     parser.add_argument("--feat_dim", type=int, default=None)
     return parser.parse_args()
 
@@ -208,8 +246,6 @@ def load_task_config(args):
 
 def build_datasets(args, config):
     label_dict = config["label_dict"]
-    if all(str(k).isdigit() for k in label_dict.keys()):
-        label_dict = {int(k): v for k, v in label_dict.items()}
 
     dataset = Generic_MIL_Dataset(
         csv_path=config["label_path"],
@@ -275,8 +311,14 @@ def print_settings(args):
         "weighted_sample": args.weighted_sample,
         "opt": args.opt,
         "weight_prompt": args.w_prompt,
+        "candidate_num": args.candidate_num,
         "ds_num": args.ds_num,
         "is_temp": args.is_temp,
+        "sim_weights": args.sim_weights,
+        "lda_weights": args.lda_weights,
+        "wavg_w_lda": args.wavg_w_lda,
+        "tome": args.tome,
+        "tome_ratio": args.tome_ratio,
         "text_ctx": args.len_learnable_prompt,
         "feat_dim": args.feat_dim,
         "concepts_path": args.concepts_path,
